@@ -1,0 +1,24 @@
+-- Roottoo Business Manager starter schema. Run in Supabase SQL Editor.
+create extension if not exists pgcrypto;
+create type public.workspace_role as enum ('owner','admin','manager','employee','accountant');
+create type public.task_status as enum ('todo','in_progress','completed');
+create table public.workspaces (id uuid primary key default gen_random_uuid(), name text not null, industry text, created_by uuid not null references auth.users(id) on delete cascade, created_at timestamptz not null default now());
+create table public.workspace_members (workspace_id uuid not null references public.workspaces(id) on delete cascade, user_id uuid not null references auth.users(id) on delete cascade, role public.workspace_role not null default 'employee', display_name text, created_at timestamptz not null default now(), primary key(workspace_id,user_id));
+create table public.tasks (id uuid primary key default gen_random_uuid(), workspace_id uuid not null references public.workspaces(id) on delete cascade, title text not null, description text, category text not null default 'General', status public.task_status not null default 'todo', priority text not null default 'medium' check(priority in ('low','medium','high')), due_date date, assigned_to uuid references auth.users(id) on delete set null, created_by uuid not null references auth.users(id), created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+create table public.customers (id uuid primary key default gen_random_uuid(), workspace_id uuid not null references public.workspaces(id) on delete cascade, name text not null, email text, phone text, notes text, created_by uuid not null references auth.users(id), created_at timestamptz not null default now());
+create or replace function public.is_workspace_member(wid uuid) returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.workspace_members where workspace_id=wid and user_id=auth.uid()); $$;
+create or replace function public.is_workspace_admin(wid uuid) returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.workspace_members where workspace_id=wid and user_id=auth.uid() and role in ('owner','admin')); $$;
+alter table public.workspaces enable row level security; alter table public.workspace_members enable row level security; alter table public.tasks enable row level security; alter table public.customers enable row level security;
+create policy "members can view workspace" on public.workspaces for select using(public.is_workspace_member(id));
+create policy "authenticated users create workspace" on public.workspaces for insert with check(created_by=auth.uid());
+create policy "admins update workspace" on public.workspaces for update using(public.is_workspace_admin(id));
+create policy "members view membership" on public.workspace_members for select using(public.is_workspace_member(workspace_id));
+create policy "admins manage membership" on public.workspace_members for all using(public.is_workspace_admin(workspace_id)) with check(public.is_workspace_admin(workspace_id));
+create policy "members access tasks" on public.tasks for select using(public.is_workspace_member(workspace_id));
+create policy "members create tasks" on public.tasks for insert with check(public.is_workspace_member(workspace_id) and created_by=auth.uid());
+create policy "members update tasks" on public.tasks for update using(public.is_workspace_member(workspace_id));
+create policy "admins delete tasks" on public.tasks for delete using(public.is_workspace_admin(workspace_id));
+create policy "members access customers" on public.customers for select using(public.is_workspace_member(workspace_id));
+create policy "members create customers" on public.customers for insert with check(public.is_workspace_member(workspace_id) and created_by=auth.uid());
+create policy "members update customers" on public.customers for update using(public.is_workspace_member(workspace_id));
+create policy "admins delete customers" on public.customers for delete using(public.is_workspace_admin(workspace_id));
